@@ -12,16 +12,27 @@ import asyncio
 import json
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .capture import CaptureError, capture_poster
 from .config import DEFAULT_SCREENSHOT, DEFAULT_STATE_FILE, DEFAULT_TARGET_URL, ConfigError, load_settings
+from .precheck import PrecheckError
+from .precheck import check as run_precheck
 from .publisher import Publisher
 from .state import PublishState
 
-TZ = ZoneInfo("Asia/Shanghai")
+
+def _local_tz():
+    """东八区；部分 Windows 环境缺 tzdata，退回固定 +08:00。"""
+    try:
+        return ZoneInfo("Asia/Shanghai")
+    except Exception:  # noqa: BLE001 - ZoneInfoNotFoundError 随平台变化
+        return timezone(timedelta(hours=8))
+
+
+TZ = _local_tz()
 
 
 def set_output(name: str, value: str) -> None:
@@ -47,11 +58,16 @@ def _build_parser() -> argparse.ArgumentParser:
     add_common(sub.add_parser("capture", help="抓取海报图"))
     add_common(sub.add_parser("publish", help="发布文章"))
     add_common(sub.add_parser("run", help="抓图并发布"))
+    add_common(sub.add_parser("precheck", help="只探测接口日期，判断今天是否还需要发布"))
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
+
+    # 预检不需要任何密钥，只做一次轻量接口探测
+    if args.command == "precheck":
+        return _precheck(args)
 
     try:
         settings = load_settings(
@@ -87,6 +103,26 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
     return _publish(settings)
+
+
+
+def _precheck(args) -> int:
+    """轻量预检：接口数据没更新或已经发过，就不必再跑抓图与发布。"""
+    target_url = args.target_url or os.environ.get("TARGET_URL") or DEFAULT_TARGET_URL
+    state_file = args.state_file or os.environ.get("STATE_FILE") or DEFAULT_STATE_FILE
+    try:
+        should_run, news_date, reason = run_precheck(target_url, state_file)
+    except PrecheckError as exc:
+        print(f"❌ 预检失败：{exc}")
+        set_output("should_run", "false")
+        set_output("news_date", "")
+        set_output("reason", str(exc))
+        return 1
+    print(("✅" if should_run else "⏭️") + f" 预检：{reason}")
+    set_output("should_run", "true" if should_run else "false")
+    set_output("news_date", news_date)
+    set_output("reason", reason)
+    return 0
 
 
 def _publish(settings) -> int:

@@ -1,8 +1,22 @@
 name: 每日早报自动发布 (Daily Auto Post)
 
 on:
+  schedule:
+    # 自带定时，不再依赖上游 zaobao_v2 的 dispatch（上游 cron 已关闭）。
+    # 北京时间 06:10 / 07:10 / 08:10 / 09:10 / 10:10 / 11:10 / 12:10 / 14:10 / 16:10
+    # 每档先跑一次轻量预检：接口数据没更新、或当天的早报已经发过，就直接跳过，
+    # 不装字体、不跑 Playwright；只有真的要发的那一档才走完整流程。
+    - cron: '10 22 * * *'
+    - cron: '10 23 * * *'
+    - cron: '10 0 * * *'
+    - cron: '10 1 * * *'
+    - cron: '10 2 * * *'
+    - cron: '10 3 * * *'
+    - cron: '10 4 * * *'
+    - cron: '10 6 * * *'
+    - cron: '10 8 * * *'
   repository_dispatch:
-    types: [zaobao] # 与 zaobao_v2 发送的事件名一致
+    types: [zaobao] # 兼容：上游手动触发时也能接住
   workflow_dispatch:
     inputs:
       allow_republish:
@@ -34,7 +48,8 @@ jobs:
       CONFIG: ${{secrets.CONFIG}}
       API_SALT: ${{secrets.API_SALT}}
       API_KEY_FRAGMENT: ${{secrets.API_KEY_FRAGMENT}}
-      ALLOW_REPUBLISH: ${{inputs.allow_republish || 'true'}}
+      # 只有手动触发才允许强制重发；定时与 dispatch 一律按 news_date 幂等
+      ALLOW_REPUBLISH: ${{ github.event_name == 'workflow_dispatch' && (inputs.allow_republish || 'true') || 'false' }}
       TARGET_URL: ${{inputs.target_url || 'https://zaobao.hdilp.top/poster.html'}}
       DRY_RUN: ${{inputs.dry_run && 'true' || 'false'}}
     steps:
@@ -43,18 +58,24 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Install Chinese fonts
-        run: |
-          retry() { for i in 1 2 3; do "$@" && return 0; echo "第 $i 次失败，10s 后重试: $*"; sleep 10; done; return 1; }
-          retry sudo apt-get update -o Acquire::Retries=3
-          retry sudo apt-get install -y fonts-noto-cjk fonts-wqy-zenhei
-
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
+      - name: 预检：接口数据是否已经发过
+        id: precheck
+        run: python -m zaobao precheck
+
+      - name: Install Chinese fonts
+        if: steps.precheck.outputs.should_run == 'true'
+        run: |
+          retry() { for i in 1 2 3; do "$@" && return 0; echo "第 $i 次失败，10s 后重试: $*"; sleep 10; done; return 1; }
+          retry sudo apt-get update -o Acquire::Retries=3
+          retry sudo apt-get install -y fonts-noto-cjk fonts-wqy-zenhei
+
       - name: Install dependencies
+        if: steps.precheck.outputs.should_run == 'true'
         run: |
           retry() { for i in 1 2 3; do "$@" && return 0; echo "第 $i 次失败，15s 后重试: $*"; sleep 15; done; return 1; }
           python -m pip install --upgrade pip
@@ -64,11 +85,12 @@ jobs:
 
       - name: Capture poster
         id: capture
+        if: steps.precheck.outputs.should_run == 'true'
         run: python -m zaobao capture
 
       - name: Publish article
         id: publish
-        if: steps.capture.outputs.ok == 'true' && steps.capture.outputs.dry_run != 'true'
+        if: steps.precheck.outputs.should_run == 'true' && steps.capture.outputs.ok == 'true' && steps.capture.outputs.dry_run != 'true'
         run: python -m zaobao publish
 
       - name: Commit publish state
