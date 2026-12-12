@@ -2,19 +2,25 @@ name: 每日早报自动发布 (Daily Auto Post)
 
 on:
   repository_dispatch:
-    types: [zaobao] # 必须与 zaobao_v2 中发送的事件名一致
+    types: [zaobao] # 与 zaobao_v2 发送的事件名一致
   workflow_dispatch:
     inputs:
       allow_republish:
-        description: '当天已发布过也强制再发一次（看门狗自动重试时传 false）'
+        description: '当天已发布过也强制再发一次（看门狗补发时传 false）'
         type: string
         default: 'true'
+      target_url:
+        description: '海报页地址'
+        type: string
+        default: 'https://zaobao.hdilp.top/poster.html'
+      dry_run:
+        description: '只抓图不发布'
+        type: boolean
+        default: false
 
-# 需要写权限来提交 publish_state.json（用于幂等去重）
 permissions:
-  contents: write
+  contents: write   # 需要提交 publish_state.json（幂等去重）
 
-# 同一时间只允许一个发布任务，避免连环重试互相踩
 concurrency:
   group: zaobao-publish
   cancel-in-progress: false
@@ -22,29 +28,23 @@ concurrency:
 jobs:
   auto-post:
     runs-on: ubuntu-latest
-    # 单个 job 最长 20 分钟；超过即判失败，交给 watchdog.yml 重试
     timeout-minutes: 20
     env:
       TZ: Asia/Shanghai
-      CONFIG: ${{ secrets.CONFIG }}
-      # repository_dispatch 没有 inputs，走默认 true；看门狗显式传 false
-      ALLOW_REPUBLISH: ${{ inputs.allow_republish || 'true' }}
+      CONFIG: ${secrets.CONFIG${
+      API_SALT: ${secrets.API_SALT${
+      API_KEY_FRAGMENT: ${secrets.API_KEY_FRAGMENT${
+      ALLOW_REPUBLISH: ${inputs.allow_republish || 'true'${
+      TARGET_URL: ${inputs.target_url || 'https://zaobao.hdilp.top/poster.html'${
+      DRY_RUN: ${inputs.dry_run && 'true' || 'false'${
     steps:
-      - name: Set timezone
-        run: sudo timedatectl set-timezone "$TZ"
-
-      - name: Check time
-        run: date
-
       - name: Checkout code
         uses: actions/checkout@v4
         with:
-          # 需要最新提交来读取 publish_state.json
           fetch-depth: 1
 
       - name: Install Chinese fonts
         run: |
-          # apt 源偶发抖动，3 次重试
           retry() { for i in 1 2 3; do "$@" && return 0; echo "第 $i 次失败，10s 后重试: $*"; sleep 10; done; return 1; }
           retry sudo apt-get update -o Acquire::Retries=3
           retry sudo apt-get install -y fonts-noto-cjk fonts-wqy-zenhei
@@ -52,24 +52,24 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.11'
 
       - name: Install dependencies
         run: |
           retry() { for i in 1 2 3; do "$@" && return 0; echo "第 $i 次失败，15s 后重试: $*"; sleep 15; done; return 1; }
           python -m pip install --upgrade pip
-          retry pip install --no-input playwright requests
+          retry pip install --no-input -r requirements.txt
           # chromium 下载是最容易超时的一步，单独重试
           retry playwright install chromium
 
-      - name: Capture Screenshots
-        env:
-          TARGET_URL: 'https://zaobao-v2.hdilp.top'
-        run: python capture_zaobao.py
+      - name: Capture poster
+        id: capture
+        run: python -m zaobao capture
 
-      - name: Upload and Publish
+      - name: Publish article
         id: publish
-        run: python publish_zaobao.py
+        if: steps.capture.outputs.ok == 'true' && steps.capture.outputs.dry_run != 'true'
+        run: python -m zaobao publish
 
       - name: Commit publish state
         if: steps.publish.outputs.published == 'true'
@@ -82,15 +82,30 @@ jobs:
             exit 0
           fi
           git commit -m "chore: 记录早报发布状态 $(TZ=Asia/Shanghai date +%F) [skip ci]"
-          # 避免与其它提交冲突
-          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME${"
+          git push origin "HEAD:${GITHUB_REF_NAME${"
 
-      # 保留产物方便排查
-      - name: Upload screenshots artifact
+      - name: Upload poster artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: screenshots-backup
+          name: zaobao-poster
           path: screenshots/
           retention-days: 3
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --no-input -r requirements-dev.txt
+      - name: Unit tests
+        run: python -m pytest -q
+      - name: Lint
+        run: python -m ruff check .

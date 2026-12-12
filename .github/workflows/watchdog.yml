@@ -5,15 +5,15 @@ name: 早报发布看门狗 (Watchdog)
 # 就是文章已经发布成功、随后 runner 失联，整轮被判失败）。
 #
 # 判断逻辑（宁可不动，也不误发）：
-#   1. publish_state.json 的日期已经是今天  -> 已发布，什么都不做
-#   2. 今天有 run 还在跑                      -> 不打扰
-#   3. 今天有 run 且已经成功                 -> 不补发
-#   4. 今天没有任何 zaobao.yml 的 run        -> 上游没推数据，不补发（避免拿旧闻充今天）
-#   5. 今天有 run 但全部失败、没有成功        -> 补发一次（allow_republish=false，保证不重复发文）
+#   1. 状态文件里的早报日期已经是今天  -> 已发布，什么都不做
+#   2. 今天有 run 还在跑                -> 不打扰
+#   3. 今天有 run 且已经成功            -> 不补发
+#   4. 今天没有任何 zaobao.yml 的 run   -> 上游没推数据，不补发（避免拿旧闻充今天）
+#   5. 今天有 run 但全部失败、没有成功   -> 补发一次（allow_republish=false）
 
 on:
   schedule:
-    # 北京时间 17:30 / 21:30 / 23:30，都晚于正常发布窗口（14:00-16:30 CST）
+    # 北京时间 17:30 / 21:30 / 23:30，都晚于正常发布窗口
     - cron: '30 9 * * *'
     - cron: '30 13 * * *'
     - cron: '30 15 * * *'
@@ -43,12 +43,11 @@ jobs:
       - name: 判断今天是否该补发
         id: state
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${github.token${
         run: |
           TODAY=$(TZ=Asia/Shanghai date +%F)
           echo "today=$TODAY" >> "$GITHUB_OUTPUT"
 
-          # 今天 00:00 (CST) 对应的 UTC 时间，用来过滤 run
           START_UTC=$(python3 -c "
           from datetime import datetime, timezone, timedelta
           tz = timezone(timedelta(hours=8))
@@ -58,7 +57,7 @@ jobs:
           echo "今天起点(UTC): $START_UTC"
 
           if [ -f publish_state.json ]; then
-            LAST=$(python3 -c 'import json;print(json.load(open("publish_state.json")).get("date",""))')
+            LAST=$(python3 -c 'import json;d=json.load(open("publish_state.json"));print(d.get("news_date") or d.get("date",""))')
             ARTICLE=$(python3 -c 'import json;print(json.load(open("publish_state.json")).get("article_id",""))')
           else
             LAST=""
@@ -66,9 +65,7 @@ jobs:
           fi
           echo "state_date=$LAST  article_id=$ARTICLE"
 
-          # 拉今天所有 zaobao.yml 的 run
-          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/zaobao.yml/runs?per_page=60" \
-            > all_runs.json
+          gh api "repos=$GITHUB_REPOSITORY/actions/workflows/zaobao.yml/runs?per_page=60" > all_runs.json
 
           STATS=$(START_UTC="$START_UTC" python3 -c '
           import json, os
@@ -89,7 +86,7 @@ jobs:
           DECISION="skip"
 
           if [ "$LAST" = "$TODAY" ]; then
-            echo "✅ 跳过：状态文件显示今天已发布（文章 id：${ARTICLE:-?}）"
+            echo "✅ 跳过：状态文件显示今天已发布（文章 id：${ARTICLE${）"
           elif [ "$RUNNING" -gt 0 ]; then
             echo "⏳ 跳过：今天已有 run 正在运行，不打扰"
           elif [ "$SUCCESS" -gt 0 ]; then
@@ -106,12 +103,10 @@ jobs:
       - name: 补发早报
         if: steps.state.outputs.decision == 'dispatch' || inputs.force
         env:
-          GH_TOKEN: ${{ secrets.REPO_DISPATCH_PAT || github.token }}
+          GH_TOKEN: ${secrets.REPO_DISPATCH_PAT || github.token${
         run: |
-          # allow_republish=false：即使状态文件没来得及提交，脚本内还有按日期兜底，
-          # 绝不会同一天发两篇。
           gh workflow run zaobao.yml \
             --repo "$GITHUB_REPOSITORY" \
-            --ref "${GITHUB_REF_NAME}" \
+            --ref "${GITHUB_REF_NAME${" \
             -f allow_republish=false
           echo "已触发 zaobao.yml（allow_republish=false），稍后到 Actions 页确认结果。"
