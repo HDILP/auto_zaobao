@@ -16,12 +16,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from .capture import CaptureError, capture_poster
 from .config import DEFAULT_SCREENSHOT, DEFAULT_STATE_FILE, DEFAULT_TARGET_URL, ConfigError, load_settings
+from .outputs import set_output
 from .precheck import PrecheckError
 from .precheck import check as run_precheck
-from .publisher import Publisher
 from .state import PublishState
+
+# playwright 与 requests 只在真正抓图/发布时才需要，延迟导入：
+# 预检步骤跑在装依赖之前，必须能在裸 Python 环境里直接执行。
 
 
 def _local_tz():
@@ -33,16 +35,6 @@ def _local_tz():
 
 
 TZ = _local_tz()
-
-
-def set_output(name: str, value: str) -> None:
-    """写 GitHub Actions 的 step output（本地运行时只打印）。"""
-
-    path = os.environ.get("GITHUB_OUTPUT")
-    if path:
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write(f"{name}={value}\n")
-    print(f"[OUTPUT] {name}={value}")
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -85,6 +77,8 @@ def main(argv: list[str] | None = None) -> int:
     set_output("dry_run", "true" if settings.dry_run else "false")
 
     if args.command in ("capture", "run"):
+        from .capture import CaptureError, capture_poster
+
         try:
             result = asyncio.run(capture_poster(settings.target_url, settings.screenshot))
         except CaptureError as exc:
@@ -145,6 +139,8 @@ def _publish(settings) -> int:
         print("🧪 dry-run：抓到图但不发布")
         set_output("published", "false")
         return 0
+
+    from .publisher import Publisher
 
     publisher = Publisher(settings)
     image_url = publisher.upload_image(settings.screenshot)

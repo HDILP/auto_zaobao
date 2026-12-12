@@ -65,7 +65,7 @@ jobs:
 
       - name: 预检：接口数据是否已经发过
         id: precheck
-        run: python -m zaobao precheck
+        run: python -m zaobao.precheck
 
       - name: Install Chinese fonts
         if: steps.precheck.outputs.should_run == 'true'

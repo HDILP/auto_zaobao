@@ -11,11 +11,15 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
 
+from .config import DEFAULT_STATE_FILE, DEFAULT_TARGET_URL
 from .state import PublishState
 
 
@@ -33,8 +37,7 @@ def api_endpoint(target_url: str) -> str:
     )
 
 
-def fetch_news_date(url: str, timeout: float = 20.0) -> str:
-    """调用接口取当天的早报日期。"""
+def _request_once(url: str, timeout: float) -> dict:
     payload = json.dumps({"format": "json"}).encode("utf-8")
     request = urllib.request.Request(
         url,
@@ -42,17 +45,30 @@ def fetch_news_date(url: str, timeout: float = 20.0) -> str:
         headers={"content-type": "application/json"},
         method="POST",
     )
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            body = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, OSError, ValueError) as exc:
-        raise PrecheckError(f"接口请求失败：{exc}") from exc
-    if not isinstance(body, dict) or body.get("code") != 200:
-        raise PrecheckError("接口返回异常")
-    data = body.get("data")
-    if not isinstance(data, dict):
-        raise PrecheckError("接口没有返回 data")
-    return str(data.get("date") or "")
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        body = json.loads(response.read().decode("utf-8"))
+    if not isinstance(body, dict):
+        raise PrecheckError("接口返回的不是对象")
+    return body
+
+
+def fetch_news_date(url: str, timeout: float = 30.0, attempts: int = 3) -> str:
+    """调用接口取当天的早报日期；网络抖动时重试几次。"""
+    last: Exception | None = None
+    for attempt in range(1, max(1, attempts) + 1):
+        try:
+            body = _request_once(url, timeout)
+            if body.get("code") != 200:
+                raise PrecheckError("接口返回异常")
+            data = body.get("data")
+            if not isinstance(data, dict):
+                raise PrecheckError("接口没有返回 data")
+            return str(data.get("date") or "")
+        except (urllib.error.URLError, OSError, ValueError, PrecheckError) as exc:
+            last = exc
+            if attempt < max(1, attempts):
+                time.sleep(3 * attempt)
+    raise PrecheckError(f"接口请求失败：{last}")
 
 
 def decide(news_date: str, published: set[str]) -> tuple[bool, str]:
@@ -81,3 +97,40 @@ def check(
     published = {d for d in (state.news_date, state.date) if d}
     should_run, reason = decide(news_date, published)
     return should_run, news_date, reason
+
+
+def main(argv: list[str] | None = None) -> int:
+    """独立入口：python -m zaobao.precheck
+
+    只用标准库，可以在还没装依赖的 runner 上直接跑。
+    """
+    from .outputs import set_output
+
+    argv = list(sys.argv[1:] if argv is None else argv)
+    target_url = DEFAULT_TARGET_URL
+    state_file = DEFAULT_STATE_FILE
+    for index, arg in enumerate(argv):
+        if arg == "--target-url" and index + 1 < len(argv):
+            target_url = argv[index + 1]
+        elif arg == "--state-file" and index + 1 < len(argv):
+            state_file = argv[index + 1]
+    target_url = os.environ.get("TARGET_URL") or target_url
+    state_file = os.environ.get("STATE_FILE") or state_file
+
+    try:
+        should_run, news_date, reason = check(target_url, state_file)
+    except PrecheckError as exc:
+        print(f"❌ 预检失败：{exc}")
+        set_output("should_run", "false")
+        set_output("news_date", "")
+        set_output("reason", str(exc))
+        return 1
+    print(("✅" if should_run else "⏭️") + f" 预检：{reason}")
+    set_output("should_run", "true" if should_run else "false")
+    set_output("news_date", news_date)
+    set_output("reason", reason)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
