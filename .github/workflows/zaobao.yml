@@ -1,6 +1,10 @@
 name: 每日早报自动发布 (Daily Auto Post)
 
 on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
   schedule:
     # 自带定时，不再依赖上游 zaobao_v2 的 dispatch（上游 cron 已关闭）。
     # 北京时间 06:10 / 07:10 / 08:10 / 09:10 / 10:10 / 11:10 / 12:10 / 14:10 / 16:10
@@ -41,6 +45,9 @@ concurrency:
 
 jobs:
   auto-post:
+    # 只有定时 / repository_dispatch / 手动触发才发布；
+    # 代码 push 与 PR 只跑下面的 test，绝不误发文章。
+    if: github.event_name != 'push' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
