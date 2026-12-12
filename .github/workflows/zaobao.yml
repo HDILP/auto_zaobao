@@ -82,8 +82,8 @@ jobs:
             exit 0
           fi
           git commit -m "chore: 记录早报发布状态 $(TZ=Asia/Shanghai date +%F) [skip ci]"
-          git pull --rebase --autostash origin "${{GITHUB_REF_NAME}}"
-          git push origin "HEAD:${{GITHUB_REF_NAME}}"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
 
       - name: Upload poster artifact
         if: always()

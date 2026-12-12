@@ -107,6 +107,6 @@ jobs:
         run: |
           gh workflow run zaobao.yml \
             --repo "$GITHUB_REPOSITORY" \
-            --ref "${{GITHUB_REF_NAME}}" \
+            --ref "${GITHUB_REF_NAME}" \
             -f allow_republish=false
           echo "已触发 zaobao.yml（allow_republish=false），稍后到 Actions 页确认结果。"
