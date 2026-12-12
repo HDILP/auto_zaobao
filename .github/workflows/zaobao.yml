@@ -31,12 +31,12 @@ jobs:
     timeout-minutes: 20
     env:
       TZ: Asia/Shanghai
-      CONFIG: ${secrets.CONFIG${
-      API_SALT: ${secrets.API_SALT${
-      API_KEY_FRAGMENT: ${secrets.API_KEY_FRAGMENT${
-      ALLOW_REPUBLISH: ${inputs.allow_republish || 'true'${
-      TARGET_URL: ${inputs.target_url || 'https://zaobao.hdilp.top/poster.html'${
-      DRY_RUN: ${inputs.dry_run && 'true' || 'false'${
+      CONFIG: ${{secrets.CONFIG}}
+      API_SALT: ${{secrets.API_SALT}}
+      API_KEY_FRAGMENT: ${{secrets.API_KEY_FRAGMENT}}
+      ALLOW_REPUBLISH: ${{inputs.allow_republish || 'true'}}
+      TARGET_URL: ${{inputs.target_url || 'https://zaobao.hdilp.top/poster.html'}}
+      DRY_RUN: ${{inputs.dry_run && 'true' || 'false'}}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -82,8 +82,8 @@ jobs:
             exit 0
           fi
           git commit -m "chore: 记录早报发布状态 $(TZ=Asia/Shanghai date +%F) [skip ci]"
-          git pull --rebase --autostash origin "${GITHUB_REF_NAME${"
-          git push origin "HEAD:${GITHUB_REF_NAME${"
+          git pull --rebase --autostash origin "${{GITHUB_REF_NAME}}"
+          git push origin "HEAD:${{GITHUB_REF_NAME}}"
 
       - name: Upload poster artifact
         if: always()
