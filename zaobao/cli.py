@@ -65,6 +65,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"❌ 配置错误：{exc}")
         return 2
 
+    # 告诉 workflow 这一轮是不是只抓图不发文
+    set_output("dry_run", "true" if settings.dry_run else "false")
+
     if args.command in ("capture", "run"):
         try:
             result = asyncio.run(capture_poster(settings.target_url, settings.screenshot))
